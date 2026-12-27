@@ -16,5 +16,6 @@ typedef struct {
 	GColor hand_outline;
 	GColor date_window;
 	GColor date_text;
-	GColor icons;
+	GColor icons;  // Battery and connected Bluetooth
+	GColor bluetooth_lost;
 } Theme;

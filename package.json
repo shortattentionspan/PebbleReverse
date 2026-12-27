@@ -23,7 +23,8 @@
             "HandOutlineColor",
             "DateWindowColor",
             "DateTextColor",
-            "IconsColor"
+            "IconsColor",
+            "BluetoothLostColor"
         ],
         "projectType": "native",
         "resources": {

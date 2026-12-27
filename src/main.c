@@ -20,6 +20,7 @@ static void load_default_theme() {
 		.date_window = GColorBlack,
 		.date_text = GColorWhite,
 		.icons = GColorBlack,
+		.bluetooth_lost = PBL_IF_COLOR_ELSE(GColorRed, GColorBlack),
 	};
 }
 
@@ -62,12 +63,15 @@ static struct tm *current_time;
 static Layer *hands_layer;
 static GPath *minute_hand;
 static GPath *hour_hand;
+// Half width, length from the center to the tip, and tail length. The tip is a triangle twice as high as it is wide.
+#define HAND_POINTS(half, length, tail) { 5, (GPoint[]) { \
+	{ -(half), tail }, { half, tail }, { half, -(length) + 4 * (half) }, { 0, -(length) }, { -(half), -(length) + 4 * (half) } } }
 #ifdef PBL_PLATFORM_EMERY
-const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -5, 16 }, { 5, 16 }, { 5, -94 }, { -5, -94 }, } };
-const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -7, 16 }, { 7, 16 }, { 7, -58 }, { -7, -58 }, } };
+const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(5, 94, 16);
+const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(6, 58, 16);
 #else
-const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -4, 12 }, { 4, 12 }, { 4, -69 }, { -4, -69 }, } };
-const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -5, 12 }, { 5, 12 }, { 5, -43 }, { -5, -43 }, } };
+const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(4, 69, 12);
+const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(5, 43, 12);
 #endif
 static bool second_hand_showing = false;
 // Date Window
@@ -279,8 +283,8 @@ void tap_handler(AccelAxisType axis, int32_t direction) {
 	show_status();
 	show_second_hand();
 }
-// Loads a black on white status icon in the theme's colors
-static GBitmap *load_icon(uint32_t resource_id) {
+// Loads a black on white status icon in the given color, on the theme's background
+static GBitmap *load_icon(GColor color, uint32_t resource_id) {
 	GBitmap *icon = gbitmap_create_with_resource(resource_id);
 #ifdef PBL_COLOR
 	int num_colors = 0;
@@ -294,13 +298,13 @@ static GBitmap *load_icon(uint32_t resource_id) {
 	for (int i = 0; palette && i < num_colors; i++) {
 		// 0 is black (icon) and 3 is white (background). Greys in between smooth the edges.
 		const int white = palette[i].r, black = 3 - white;
-		palette[i].r = (theme.icons.r * black + theme.background.r * white + 1) / 3;
-		palette[i].g = (theme.icons.g * black + theme.background.g * white + 1) / 3;
-		palette[i].b = (theme.icons.b * black + theme.background.b * white + 1) / 3;
+		palette[i].r = (color.r * black + theme.background.r * white + 1) / 3;
+		palette[i].g = (color.g * black + theme.background.g * white + 1) / 3;
+		palette[i].b = (color.b * black + theme.background.b * white + 1) / 3;
 	}
 #else
 	// Black & white icons have no palette, so flip every pixel to get white on black
-	if (gcolor_equal(theme.icons, GColorWhite)) {
+	if (gcolor_equal(color, GColorWhite)) {
 		uint8_t *data = gbitmap_get_data(icon);
 		const int size = gbitmap_get_bytes_per_row(icon) * gbitmap_get_bounds(icon).size.h;
 		for (int i = 0; i < size; i++) data[i] = ~data[i];
@@ -309,19 +313,19 @@ static GBitmap *load_icon(uint32_t resource_id) {
 	return icon;
 }
 static void load_icons() {
-	icon_bt_connected = load_icon(RESOURCE_ID_BLUETOOTH_CONNECTED);
-	icon_bt_disconnected = load_icon(RESOURCE_ID_BLUETOOTH_DISCONNECTED);
-	icon_battery_charging = load_icon(RESOURCE_ID_ICON_BATTERY_CHARGING);
-	icon_battery_100 = load_icon(RESOURCE_ID_ICON_BATTERY_100);
-	icon_battery_90 = load_icon(RESOURCE_ID_ICON_BATTERY_90);
-	icon_battery_80 = load_icon(RESOURCE_ID_ICON_BATTERY_80);
-	icon_battery_70 = load_icon(RESOURCE_ID_ICON_BATTERY_70);
-	icon_battery_60 = load_icon(RESOURCE_ID_ICON_BATTERY_60);
-	icon_battery_50 = load_icon(RESOURCE_ID_ICON_BATTERY_50);
-	icon_battery_40 = load_icon(RESOURCE_ID_ICON_BATTERY_40);
-	icon_battery_30 = load_icon(RESOURCE_ID_ICON_BATTERY_30);
-	icon_battery_20 = load_icon(RESOURCE_ID_ICON_BATTERY_20);
-	icon_battery_10 = load_icon(RESOURCE_ID_ICON_BATTERY_10);
+	icon_bt_connected = load_icon(theme.icons, RESOURCE_ID_BLUETOOTH_CONNECTED);
+	icon_bt_disconnected = load_icon(theme.bluetooth_lost, RESOURCE_ID_BLUETOOTH_DISCONNECTED);
+	icon_battery_charging = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_CHARGING);
+	icon_battery_100 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_100);
+	icon_battery_90 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_90);
+	icon_battery_80 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_80);
+	icon_battery_70 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_70);
+	icon_battery_60 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_60);
+	icon_battery_50 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_50);
+	icon_battery_40 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_40);
+	icon_battery_30 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_30);
+	icon_battery_20 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_20);
+	icon_battery_10 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_10);
 }
 static void unload_icons() {
 	gbitmap_destroy(icon_battery_charging);
@@ -388,6 +392,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 		{ MESSAGE_KEY_DateWindowColor, &theme.date_window },
 		{ MESSAGE_KEY_DateTextColor, &theme.date_text },
 		{ MESSAGE_KEY_IconsColor, &theme.icons },
+		{ MESSAGE_KEY_BluetoothLostColor, &theme.bluetooth_lost },
 	};
 	bool changed = false;
 	for (int i = 0; i < (int)ARRAY_LENGTH(settings); i++) {

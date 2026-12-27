@@ -38,7 +38,8 @@ module.exports = [
   section('Date and status', [
     color('DateWindowColor', 'Date window', BLACK),
     color('DateTextColor', 'Date text', WHITE),
-    color('IconsColor', 'Battery and Bluetooth', BLACK)
+    color('IconsColor', 'Battery and Bluetooth', BLACK),
+    color('BluetoothLostColor', 'Bluetooth lost', RED)
   ]),
   { type: 'button', id: 'reset', defaultValue: 'Reset colors to default' },
   { type: 'submit', defaultValue: 'Save' }
