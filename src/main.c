@@ -26,7 +26,7 @@
 #define SECOND_HAND_WIDTH 1
 #endif
 // How long the second hand stays visible after a shake
-#define SECOND_HAND_TIMEOUT_MS 20000
+#define SECOND_HAND_TIMEOUT_MS 35000
 
 // Window
 static Window *window;
