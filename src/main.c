@@ -5,6 +5,7 @@
 #define PERSIST_KEY_THEME 1
 #define PERSIST_KEY_SECOND_HAND_ALWAYS 2
 #define PERSIST_KEY_SECOND_HAND_SECONDS 3
+#define PERSIST_KEY_SHOW_DATE 4
 
 // Default colors, used until the user changes them on the phone. On black & white watches everything has to be GColorBlack or GColorWhite.
 static Theme theme;
@@ -50,6 +51,8 @@ static void load_default_theme() {
 #define DATE_WINDOW_SIZE GSize(27, 21)
 #define DATE_FONT_SIZE 21
 #define DATE_DIGIT_HEIGHT 15
+// Space on each side of the text when the window is widened to fit the month
+#define DATE_PADDING 4
 // How long the second hand stays visible after a shake, in seconds (must match src/pkjs/config.js)
 #define SECOND_HAND_SECONDS_DEFAULT 35
 #define SECOND_HAND_SECONDS_MAX 40
@@ -60,8 +63,6 @@ static Layer *window_layer;
 static GRect window_bounds;
 // Background
 static Layer *dial_layer;
-// Time
-static struct tm *current_time;
 // Hands
 static Layer *hands_layer;
 static GPath *minute_hand;
@@ -83,14 +84,14 @@ static bool second_hand_showing = false;
 // Second hand settings, changed on the phone. 0 seconds means a shake doesn't show it.
 static bool second_hand_always = false;
 static int second_hand_seconds = SECOND_HAND_SECONDS_DEFAULT;
-// Date Window
-static GRect date_frame;
-// Date Text
-static TextLayer *date_layer;
-static char date_text[] = "13";
+// Date setting, changed on the phone. When off, the 9 takes its place and a shake still shows it briefly.
+static bool show_date = true;
+// Date window and text
+static Layer *date_layer;
+static GFont date_font;
 //static TextLayer *event_layer;
 //static TextLayer *event_layer_loc;
-// Status
+// Status, shown for 4 seconds after a shake
 static bool status_showing = false;
 // Bluetooth
 static BitmapLayer *bt_layer;
@@ -124,7 +125,6 @@ static AppTimer *second_hand_timer;
 /// Easy set items for version management (and future settings screen)
 ///
 static bool badge = true;
-static bool hide_date = false;
 
 ///
 /// Draw Callbacks
@@ -162,22 +162,35 @@ void draw_bt_icon() {
 	if (status_showing) layer_set_hidden(bitmap_layer_get_layer(bt_layer), false);
 	else layer_set_hidden(bitmap_layer_get_layer(bt_layer), bt_status);
 }
-// Draw/Update Date
-void draw_date() {
-	strftime(date_text, sizeof(date_text), "%d", current_time);
-	text_layer_set_text(date_layer, date_text);
-}
-// Draw the dial and the date window
+// Draw the dial. The 9 only shows when the date window isn't in its place.
 void draw_dial(Layer *layer, GContext *ctx) {
-	const bool show_date = !hide_date || status_showing;
-	dial_draw(ctx, layer_get_bounds(layer), &theme, badge, !show_date);
-	if (show_date) {
-		graphics_context_set_fill_color(ctx, theme.date_window);
-		graphics_fill_rect(ctx, date_frame, 0, GCornerNone);
-		graphics_context_set_stroke_color(ctx, theme.date_text);
-		graphics_context_set_stroke_width(ctx, 1);
-		graphics_draw_rect(ctx, grect_crop(date_frame, 1));
-	}
+	dial_draw(ctx, layer_get_bounds(layer), &theme, badge, layer_get_hidden(date_layer));
+}
+// Draw the date window, vertically centered on the screen. While the status is showing it widens to the left to fit the month.
+void draw_date(Layer *layer, GContext *ctx) {
+	const time_t now = time(NULL);
+	char text[16];
+	strftime(text, sizeof(text), status_showing ? "%b %d" : "%d", localtime(&now));
+	const GRect bounds = layer_get_bounds(layer);
+	GSize size = DATE_WINDOW_SIZE;
+	if (status_showing) size.w = graphics_text_layout_get_content_size(text, date_font, bounds, GTextOverflowModeFill, GTextAlignmentCenter).w + 2 * DATE_PADDING;
+	const GRect frame = GRect(bounds.size.w - size.w - DATE_WINDOW_RIGHT_MARGIN, (bounds.size.h - size.h) / 2, size.w, size.h);
+	graphics_context_set_fill_color(ctx, theme.date_window);
+	graphics_fill_rect(ctx, frame, 0, GCornerNone);
+	graphics_context_set_stroke_color(ctx, theme.date_text);
+	graphics_context_set_stroke_width(ctx, 1);
+	graphics_draw_rect(ctx, grect_crop(frame, 1));
+	// The text baseline sits DATE_FONT_SIZE below the top of the text box, so offset the box to center the digits in the window
+	const int16_t baseline = frame.origin.y + (size.h + DATE_DIGIT_HEIGHT) / 2;
+	graphics_context_set_text_color(ctx, theme.date_text);
+	graphics_draw_text(ctx, text, date_font, GRect(frame.origin.x, baseline - DATE_FONT_SIZE, size.w, DATE_FONT_SIZE * 3 / 2), GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+// Shows or hides the date window. It is normally under the hands, but goes over them while the month is showing, so they don't cover it.
+static void update_date_window() {
+	if (status_showing) layer_insert_above_sibling(date_layer, hands_layer);
+	else layer_insert_below_sibling(date_layer, hands_layer);
+	layer_set_hidden(date_layer, !show_date && !status_showing);
+	layer_mark_dirty(window_layer);
 }
 // Point at the given distance from the center, for a counterclockwise dial
 static GPoint second_hand_point(GPoint center, int seconds, int distance) {
@@ -214,24 +227,22 @@ void draw_hands(Layer *layer, GContext *ctx){
 	graphics_context_set_fill_color(ctx, theme.minute_hand);
 	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS - 1);	
 }
-// Hides status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Hides date/window if selected
+// Hides status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Hides date/window if turned off in the settings
 void hide_status() {
 	status_showing = false;
 	draw_battery_icon();
 	draw_bt_icon();
-	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
-	layer_mark_dirty(dial_layer);
+	update_date_window();
 }
-// Shows status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Shows date/window.
+// Shows status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Shows the date window, with the month.
 void show_status() {
 	status_showing = true;
 	// Redraws battery icon
 	draw_battery_icon();
 	// Shows current bluetooth status icon
 	draw_bt_icon();
-	// Show Date Window & Date
-	layer_set_hidden(text_layer_get_layer(date_layer), false);
-	layer_mark_dirty(dial_layer);
+	// Shows the month and date
+	update_date_window();
 	// 4 Sec timer then call "hide_status". Cancels previous timer if another show_status is called within the 4000ms
 	app_timer_cancel(display_timer);
 	display_timer = app_timer_register(4000, hide_status, NULL);
@@ -265,11 +276,10 @@ void bt_connection_handler(bool bt) {
 	if (!bt_status) vibrate_timer = app_timer_register(5000, bt_vibrate, NULL);
 	else if (bt_status && already_vibrated) already_vibrated = false;
 }
-// Time Update Handler. Set current time, redraw date (to update when changed not at 2359) and update hands layer
+// Time Update Handler. Redraws the hands and the date.
 void update_time(struct tm *t, TimeUnits units_changed) {
-	current_time = t;
 	layer_mark_dirty(hands_layer);
-	draw_date();
+	layer_mark_dirty(date_layer);
 }
 // Shows or hides the second hand. The watch only updates every second while it is showing, to save battery.
 static void set_second_hand(bool show) {
@@ -370,11 +380,11 @@ static void load_settings() {
 	if (persist_exists(PERSIST_KEY_THEME)) persist_read_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
 	if (persist_exists(PERSIST_KEY_SECOND_HAND_ALWAYS)) second_hand_always = persist_read_bool(PERSIST_KEY_SECOND_HAND_ALWAYS);
 	if (persist_exists(PERSIST_KEY_SECOND_HAND_SECONDS)) second_hand_seconds = persist_read_int(PERSIST_KEY_SECOND_HAND_SECONDS);
+	if (persist_exists(PERSIST_KEY_SHOW_DATE)) show_date = persist_read_bool(PERSIST_KEY_SHOW_DATE);
 }
 // Colors that are set on layers instead of being used while drawing
 static void apply_layer_colors() {
 	bitmap_layer_set_background_color(battery_layer, theme.background);
-	text_layer_set_text_color(date_layer, theme.date_text);
 }
 // Redraws everything in the current colors
 static void apply_theme() {
@@ -409,9 +419,17 @@ static void receive_second_hand_settings(DictionaryIterator *iter) {
 	}
 	if (always || seconds) reset_second_hand();
 }
+static void receive_date_setting(DictionaryIterator *iter) {
+	const Tuple *show = dict_find(iter, MESSAGE_KEY_ShowDate);
+	if (!show) return;
+	show_date = show->value->int32 != 0;
+	persist_write_bool(PERSIST_KEY_SHOW_DATE, show_date);
+	update_date_window();
+}
 // Settings received from the phone
 static void inbox_received(DictionaryIterator *iter, void *context) {
 	receive_second_hand_settings(iter);
+	receive_date_setting(iter);
 	const struct {
 		uint32_t key;
 		GColor *color;
@@ -454,8 +472,9 @@ void deinit() {
   layer_remove_from_parent(bitmap_layer_get_layer(bt_layer));
 	bitmap_layer_destroy(bt_layer);
 	unload_icons();
-	layer_remove_from_parent(text_layer_get_layer(date_layer));
-  text_layer_destroy(date_layer);
+	layer_remove_from_parent(date_layer);
+	layer_destroy(date_layer);
+	fonts_unload_custom_font(date_font);
 //  layer_remove_from_parent(text_layer_get_layer(week_layer));
 //  text_layer_destroy(week_layer);
   layer_remove_from_parent(hands_layer);
@@ -491,24 +510,11 @@ void init() {
 	layer_set_update_proc(dial_layer, draw_dial);
 	layer_add_child(window_layer, dial_layer);
 	
-	// Time at init
-	time_t now = time(NULL);
-	current_time = localtime(&now);
-	
-	// Date window, vertically centered on the screen (drawn by "draw_dial")
-	const GSize date_size = DATE_WINDOW_SIZE;
-	date_frame = GRect(window_bounds.size.w - date_size.w - DATE_WINDOW_RIGHT_MARGIN, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
-			
-	// Date text init, then call "draw_date"
-	// The text baseline sits DATE_FONT_SIZE below the top of the layer, so offset the layer to center the digits in the window
-	const int16_t date_baseline = date_frame.origin.y + (date_size.h + DATE_DIGIT_HEIGHT) / 2;
-	date_layer = text_layer_create(GRect(date_frame.origin.x, date_baseline - DATE_FONT_SIZE, date_size.w, DATE_FONT_SIZE * 3 / 2));
-	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
-	text_layer_set_background_color(date_layer, GColorClear);
-	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
-	layer_add_child(window_layer, text_layer_get_layer(date_layer));
-	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
-	draw_date();
+	// Date window init
+	date_font = fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21));
+	date_layer = layer_create(window_bounds);
+	layer_set_update_proc(date_layer, draw_date);
+	layer_add_child(window_layer, date_layer);
 	
 	// Bluetooth icon init, then call "draw_bt_icon" (doesn't call bt_connection_handler to avoid vibrate at init if bluetooth not connected)
 	bt_layer = bitmap_layer_create(BLUETOOTH_FRAME);
@@ -522,8 +528,6 @@ void init() {
 	apply_layer_colors();
 	battery_state_handler(battery_state_service_peek());
 	
-	// Show status screen on init (comment out to have battery and bluetooth status hidden at init)
-	show_status();
  		
 	// Watch hands init
 	hour_hand = gpath_create(&HOUR_HAND_POINTS);
@@ -533,8 +537,9 @@ void init() {
 	hands_layer = layer_create(window_bounds);
 	layer_add_child(window_layer, hands_layer);
 	layer_set_update_proc(hands_layer, &draw_hands);
-  
 
+	// Show status screen on init (to have battery and bluetooth status hidden at init, call "hide_status" instead)
+	show_status();
 }
 
 ///

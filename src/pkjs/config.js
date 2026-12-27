@@ -9,6 +9,16 @@ function color(messageKey, label, defaultValue) {
   };
 }
 
+// Red on color watches. The original Pebble would show it as white, which is
+// invisible on the default background, so it gets black instead.
+function redOrBlack(messageKey, label) {
+  var red = color(messageKey, label, RED);
+  var black = color(messageKey, label, BLACK);
+  red.capabilities = ['COLOR'];
+  black.capabilities = ['BW'];
+  return [red, black];
+}
+
 function section(title, items) {
   return {
     type: 'section',
@@ -32,9 +42,8 @@ module.exports = [
   section('Hands', [
     color('HourHandColor', 'Hour hand', BLACK),
     color('MinuteHandColor', 'Minute hand', BLACK),
-    color('SecondHandColor', 'Second hand', RED),
     color('HandOutlineColor', 'Hand outline', WHITE)
-  ]),
+  ].concat(redOrBlack('SecondHandColor', 'Second hand'))),
   section('Second hand', [
     {
       type: 'toggle',
@@ -55,11 +64,17 @@ module.exports = [
     }
   ]),
   section('Date and status', [
+    {
+      type: 'toggle',
+      messageKey: 'ShowDate',
+      label: 'Show date',
+      description: 'When off, the 9 is shown instead. Either way, a shake shows the month and date for 4 seconds.',
+      defaultValue: true
+    },
     color('DateWindowColor', 'Date window', BLACK),
     color('DateTextColor', 'Date text', WHITE),
-    color('IconsColor', 'Battery and Bluetooth', BLACK),
-    color('BluetoothLostColor', 'Bluetooth lost', RED)
-  ]),
+    color('IconsColor', 'Battery and Bluetooth', BLACK)
+  ].concat(redOrBlack('BluetoothLostColor', 'Bluetooth lost'))),
   { type: 'button', id: 'reset', defaultValue: 'Reset colors to default' },
   { type: 'submit', defaultValue: 'Save' }
 ];

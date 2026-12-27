@@ -26,7 +26,8 @@
             "IconsColor",
             "BluetoothLostColor",
             "SecondHandAlways",
-            "SecondHandSeconds"
+            "SecondHandSeconds",
+            "ShowDate"
         ],
         "projectType": "native",
         "resources": {
