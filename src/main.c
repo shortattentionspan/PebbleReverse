@@ -63,12 +63,12 @@ static struct tm *current_time;
 static Layer *hands_layer;
 static GPath *minute_hand;
 static GPath *hour_hand;
-// Half width, length from the center to the tip, and tail length. The end narrows over twice the hand's width
+// Half width, length from the center to the tip, and tail length. The end narrows over a stretch as long as the hand is wide
 // to a blunt tip 3 pixels wide (the outline covers the outermost pixels).
 #define TIP_HALF_WIDTH 2
 #define HAND_POINTS(half, length, tail) { 6, (GPoint[]) { \
-	{ -(half), tail }, { half, tail }, { half, -(length) + 4 * (half) }, \
-	{ TIP_HALF_WIDTH, -(length) }, { -TIP_HALF_WIDTH, -(length) }, { -(half), -(length) + 4 * (half) } } }
+	{ -(half), tail }, { half, tail }, { half, -(length) + 2 * (half) }, \
+	{ TIP_HALF_WIDTH, -(length) }, { -TIP_HALF_WIDTH, -(length) }, { -(half), -(length) + 2 * (half) } } }
 #ifdef PBL_PLATFORM_EMERY
 const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(5, 94, 16);
 const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(6, 58, 16);
