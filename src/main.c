@@ -103,16 +103,18 @@ void draw_battery_icon() {
 		else bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
 	}
 	else {
-		if (battery_level == 100) bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
-		else if (battery_level == 90) bitmap_layer_set_bitmap(battery_layer, icon_battery_90);
-		else if (battery_level == 80) bitmap_layer_set_bitmap(battery_layer, icon_battery_80);
-		else if (battery_level == 70) bitmap_layer_set_bitmap(battery_layer, icon_battery_70);
-		else if (battery_level == 60) bitmap_layer_set_bitmap(battery_layer, icon_battery_60);
-		else if (battery_level == 50) bitmap_layer_set_bitmap(battery_layer, icon_battery_50);
-		else if (battery_level == 40) bitmap_layer_set_bitmap(battery_layer, icon_battery_40);
-		else if (battery_level == 30) bitmap_layer_set_bitmap(battery_layer, icon_battery_30);
-		else if (battery_level == 20) bitmap_layer_set_bitmap(battery_layer, icon_battery_20);
-		else if (battery_level == 10) bitmap_layer_set_bitmap(battery_layer, icon_battery_10);
+		// Newer watches report the exact percentage, so round to the nearest icon
+		const int icon_level = (battery_level + 5) / 10 * 10;
+		if (icon_level == 100) bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
+		else if (icon_level == 90) bitmap_layer_set_bitmap(battery_layer, icon_battery_90);
+		else if (icon_level == 80) bitmap_layer_set_bitmap(battery_layer, icon_battery_80);
+		else if (icon_level == 70) bitmap_layer_set_bitmap(battery_layer, icon_battery_70);
+		else if (icon_level == 60) bitmap_layer_set_bitmap(battery_layer, icon_battery_60);
+		else if (icon_level == 50) bitmap_layer_set_bitmap(battery_layer, icon_battery_50);
+		else if (icon_level == 40) bitmap_layer_set_bitmap(battery_layer, icon_battery_40);
+		else if (icon_level == 30) bitmap_layer_set_bitmap(battery_layer, icon_battery_30);
+		else if (icon_level == 20) bitmap_layer_set_bitmap(battery_layer, icon_battery_20);
+		else bitmap_layer_set_bitmap(battery_layer, icon_battery_10);
 	}
 	if (battery_plugged) battery_hide = false;
 	else if (battery_level <= 30) battery_hide = false;
