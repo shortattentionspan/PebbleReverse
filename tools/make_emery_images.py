@@ -110,13 +110,6 @@ def dial():
     return finish(img, (W, H))
 
 
-def date_window():
-    w, h = 38, 28
-    img = Image.new("L", (w, h), 0)
-    ImageDraw.Draw(img).rectangle([1, 1, w - 2, h - 2], outline=255)
-    return img
-
-
 def icon(path):
     """Status icons are drawn in 2x2 blocks, so 1.5x is mostly pixel-exact."""
     src = Image.open(path).convert("L")
@@ -130,7 +123,6 @@ def save(img, name):
 
 def main():
     save(dial(), "modern_background_new")
-    save(date_window(), "Black Date Window")
     for path in sorted(IMAGES.glob("*.png")):
         if "~" not in path.stem and ("Battery" in path.stem or "luetooth" in path.stem):
             save(icon(path), path.stem)

@@ -3,22 +3,31 @@
 // Layout. Pebble Time 2 (emery) is 200x228, all other supported watches are 144x168.
 // Images are picked per platform by the SDK ("~emery" files, see tools/make_emery_images.py).
 #ifdef PBL_PLATFORM_EMERY
-#define DATE_WINDOW_SIZE GSize(38, 28)
-#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_28
-#define DATE_FONT_SIZE 28
-#define DATE_DIGIT_HEIGHT 20
+// The date window sits over the 9, inside the minute track. The 9 is taller than the window, so erase a bit above and below.
+#define DATE_WINDOW_RIGHT_MARGIN 9
+#define DATE_WINDOW_ERASE_MARGIN 3
 #define BATTERY_FRAME GRect(71, 6, 58, 36)
 #define BLUETOOTH_FRAME GRect(82, 186, 36, 36)
 #define CENTER_DOT_RADIUS 3
+#define SECOND_HAND_LENGTH 96
+#define SECOND_HAND_TAIL 22
+#define SECOND_HAND_WIDTH 3
 #else
-#define DATE_WINDOW_SIZE GSize(27, 21)
-#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_21
-#define DATE_FONT_SIZE 21
-#define DATE_DIGIT_HEIGHT 15
+#define DATE_WINDOW_RIGHT_MARGIN 0
+#define DATE_WINDOW_ERASE_MARGIN 0
 #define BATTERY_FRAME GRect(53, 4, 41, 24)
 #define BLUETOOTH_FRAME GRect(60, 139, 24, 24)
 #define CENTER_DOT_RADIUS 2
+#define SECOND_HAND_LENGTH 70
+#define SECOND_HAND_TAIL 16
+#define SECOND_HAND_WIDTH 1
 #endif
+// Date window, the same size in pixels on every watch
+#define DATE_WINDOW_SIZE GSize(27, 21)
+#define DATE_FONT_SIZE 21
+#define DATE_DIGIT_HEIGHT 15
+// How long the second hand stays visible after a shake
+#define SECOND_HAND_TIMEOUT_MS 35000
 
 // Window
 static Window *window;
@@ -40,6 +49,7 @@ const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -7, 16 }, { 7, 16 }, { 7
 const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -4, 12 }, { 4, 12 }, { 4, -69 }, { -4, -69 }, } };
 const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -5, 12 }, { 5, 12 }, { 5, -43 }, { -5, -43 }, } };
 #endif
+static bool second_hand_showing = false;
 // Date Window
 static BitmapLayer *date_window_layer;
 static GBitmap *image_date_window;
@@ -76,6 +86,7 @@ static bool battery_hide = false;
 // Timers
 static AppTimer *display_timer;
 static AppTimer *vibrate_timer;
+static AppTimer *second_hand_timer;
 
 ///
 /// Easy set items for version management (and future settings screen)
@@ -93,16 +104,18 @@ void draw_battery_icon() {
 		else bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
 	}
 	else {
-		if (battery_level == 100) bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
-		else if (battery_level == 90) bitmap_layer_set_bitmap(battery_layer, icon_battery_90);
-		else if (battery_level == 80) bitmap_layer_set_bitmap(battery_layer, icon_battery_80);
-		else if (battery_level == 70) bitmap_layer_set_bitmap(battery_layer, icon_battery_70);
-		else if (battery_level == 60) bitmap_layer_set_bitmap(battery_layer, icon_battery_60);
-		else if (battery_level == 50) bitmap_layer_set_bitmap(battery_layer, icon_battery_50);
-		else if (battery_level == 40) bitmap_layer_set_bitmap(battery_layer, icon_battery_40);
-		else if (battery_level == 30) bitmap_layer_set_bitmap(battery_layer, icon_battery_30);
-		else if (battery_level == 20) bitmap_layer_set_bitmap(battery_layer, icon_battery_20);
-		else if (battery_level == 10) bitmap_layer_set_bitmap(battery_layer, icon_battery_10);
+		// Newer watches report the exact percentage, so round to the nearest icon
+		const int icon_level = (battery_level + 5) / 10 * 10;
+		if (icon_level == 100) bitmap_layer_set_bitmap(battery_layer, icon_battery_100);
+		else if (icon_level == 90) bitmap_layer_set_bitmap(battery_layer, icon_battery_90);
+		else if (icon_level == 80) bitmap_layer_set_bitmap(battery_layer, icon_battery_80);
+		else if (icon_level == 70) bitmap_layer_set_bitmap(battery_layer, icon_battery_70);
+		else if (icon_level == 60) bitmap_layer_set_bitmap(battery_layer, icon_battery_60);
+		else if (icon_level == 50) bitmap_layer_set_bitmap(battery_layer, icon_battery_50);
+		else if (icon_level == 40) bitmap_layer_set_bitmap(battery_layer, icon_battery_40);
+		else if (icon_level == 30) bitmap_layer_set_bitmap(battery_layer, icon_battery_30);
+		else if (icon_level == 20) bitmap_layer_set_bitmap(battery_layer, icon_battery_20);
+		else bitmap_layer_set_bitmap(battery_layer, icon_battery_10);
 	}
 	if (battery_plugged) battery_hide = false;
 	else if (battery_level <= 30) battery_hide = false;
@@ -122,6 +135,12 @@ void draw_date() {
 	strftime(date_text, sizeof(date_text), "%d", current_time);
 	text_layer_set_text(date_layer, date_text);
 }
+// Point at the given distance from the center, for a counterclockwise dial
+static GPoint second_hand_point(GPoint center, int seconds, int distance) {
+	const int32_t angle = -(TRIG_MAX_ANGLE * seconds / 60);
+	return GPoint(center.x + sin_lookup(angle) * distance / TRIG_MAX_RATIO,
+	              center.y - cos_lookup(angle) * distance / TRIG_MAX_RATIO);
+}
 // Draw/Update Clock Hands
 void draw_hands(Layer *layer, GContext *ctx){
   (void) layer;
@@ -137,8 +156,14 @@ void draw_hands(Layer *layer, GContext *ctx){
 	gpath_rotate_to(minute_hand, /*TRIG_MAX_ANGLE*/ - (TRIG_MAX_ANGLE * t->tm_min / 60));
 	gpath_draw_filled(ctx, minute_hand);
 	gpath_draw_outline(ctx, minute_hand);
-	// Dot in the middle
 	const GPoint center = grect_center_point(&window_bounds);
+	// Second hand (red, or black on black & white watches)
+	if (second_hand_showing) {
+		graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorRed, GColorBlack));
+		graphics_context_set_stroke_width(ctx, SECOND_HAND_WIDTH);
+		graphics_draw_line(ctx, second_hand_point(center, t->tm_sec, -SECOND_HAND_TAIL), second_hand_point(center, t->tm_sec, SECOND_HAND_LENGTH));
+	}
+	// Dot in the middle
 	graphics_context_set_fill_color(ctx, GColorWhite);
 	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS);
 	graphics_context_set_fill_color(ctx, GColorBlack);
@@ -195,15 +220,32 @@ void bt_connection_handler(bool bt) {
 	if (!bt_status) vibrate_timer = app_timer_register(5000, bt_vibrate, NULL);
 	else if (bt_status && already_vibrated) already_vibrated = false;
 }
-// Shake/Tap Handler. On shake/tap... call "show_status"
-void tap_handler(AccelAxisType axis, int32_t direction) {
-	show_status();	
-}
 // Time Update Handler. Set current time, redraw date (to update when changed not at 2359) and update hands layer
 void update_time(struct tm *t, TimeUnits units_changed) {
 	current_time = t;
 	layer_mark_dirty(hands_layer);
 	draw_date();
+}
+// Hides the second hand and goes back to updating once a minute to save battery
+void hide_second_hand(void *data) {
+	second_hand_timer = NULL;
+	second_hand_showing = false;
+	tick_timer_service_subscribe(MINUTE_UNIT, update_time);
+	layer_mark_dirty(hands_layer);
+}
+// Shows the second hand, updating every second until the timer runs out. Shaking again restarts the timer.
+void show_second_hand() {
+	if (second_hand_timer) app_timer_cancel(second_hand_timer);
+	second_hand_timer = app_timer_register(SECOND_HAND_TIMEOUT_MS, hide_second_hand, NULL);
+	if (second_hand_showing) return;
+	second_hand_showing = true;
+	tick_timer_service_subscribe(SECOND_UNIT, update_time);
+	layer_mark_dirty(hands_layer);
+}
+// Shake/Tap Handler. On shake/tap... show the status icons and the second hand
+void tap_handler(AccelAxisType axis, int32_t direction) {
+	show_status();
+	show_second_hand();
 }
 ///
 // Deint item to free up memory when leaving watchface
@@ -276,10 +318,13 @@ void init() {
 	
 	// Date Window init, draw and hide
 	image_date_window = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_DATE_WINDOW);
-	// Flush with the right edge, vertically centered on the screen
+	// Vertically centered on the screen
 	const GSize date_size = DATE_WINDOW_SIZE;
-	const GRect date_frame = GRect(window_bounds.size.w - date_size.w, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
-	date_window_layer = bitmap_layer_create(date_frame);
+	const GRect date_frame = GRect(window_bounds.size.w - date_size.w - DATE_WINDOW_RIGHT_MARGIN, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
+	// The white background erases whatever part of the 9 the window itself doesn't cover
+	date_window_layer = bitmap_layer_create(grect_inset(date_frame, GEdgeInsets(-DATE_WINDOW_ERASE_MARGIN, 0)));
+	bitmap_layer_set_background_color(date_window_layer, GColorWhite);
+	bitmap_layer_set_alignment(date_window_layer, GAlignCenter);
 	layer_add_child(window_layer, bitmap_layer_get_layer(date_window_layer));
 	bitmap_layer_set_bitmap(date_window_layer, image_date_window);
 	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), hide_date);
@@ -291,7 +336,7 @@ void init() {
 	text_layer_set_text_color(date_layer, GColorWhite);
 	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
 	text_layer_set_background_color(date_layer, GColorClear);
-	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(DATE_FONT_RESOURCE)));
+	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
 	layer_add_child(window_layer, text_layer_get_layer(date_layer));
 	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
 	draw_date();
