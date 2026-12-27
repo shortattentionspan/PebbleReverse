@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the app store icons (80x80 and 144x144) in store/.
 
-They show the watchface at 10:10 in a dark blue theme, with the dial
+They show the watchface at 10:10 in its default colors, with the dial
 (src/dial.c) rearranged to fit a square.
 
 Requires Pillow. Run from anywhere: python3 tools/make_store_icons.py
@@ -16,10 +16,8 @@ DIAL = 144  # everything below is in units of a 144x144 dial
 CENTER = DIAL / 2
 SCALE = 8  # drawn larger, then reduced for smooth edges
 
-BLUE = (0, 30, 65)
+BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
-YELLOW = (255, 170, 0)
-GRAY = (170, 170, 170)
 RED = (230, 60, 70)
 
 # Stroke centers, relative to the top left of each digit
@@ -44,7 +42,7 @@ NUMERALS = [
 
 def icon(size, numeral_width, minor_width, second_width):
     unit = size * SCALE / DIAL
-    img = Image.new("RGB", (size * SCALE, size * SCALE), BLUE)
+    img = Image.new("RGB", (size * SCALE, size * SCALE), WHITE)
     draw = ImageDraw.Draw(img)
 
     def turned(angle, points):
@@ -56,20 +54,20 @@ def icon(size, numeral_width, minor_width, second_width):
     for minute in range(60):
         major = minute % 5 == 0
         half = 2 if major else minor_width / 2
-        draw.polygon(turned(minute * 6, [(-half, 30), (-half, 120), (half, 120), (half, 30)]), fill=YELLOW if major else GRAY)
-    draw.rectangle([4 * unit, 4 * unit, (DIAL - 4) * unit - 1, (DIAL - 4) * unit - 1], fill=BLUE)
+        draw.polygon(turned(minute * 6, [(-half, 30), (-half, 120), (half, 120), (half, 30)]), fill=BLACK)
+    draw.rectangle([4 * unit, 4 * unit, (DIAL - 4) * unit - 1, (DIAL - 4) * unit - 1], fill=WHITE)
 
     r = numeral_width * unit / 2
     for digit, left, top in NUMERALS:
         for stroke in DIGITS[digit]:
             points = [((left + x) * unit, (top + y) * unit) for x, y in stroke]
-            draw.line(points, fill=WHITE, width=round(2 * r))
+            draw.line(points, fill=BLACK, width=round(2 * r))
             for x, y in points[1:-1]:  # round the corners
-                draw.ellipse([x - r, y - r, x + r, y + r], fill=WHITE)
+                draw.ellipse([x - r, y - r, x + r, y + r], fill=BLACK)
 
     # Hands, each with an outline. Angles are negative because the dial runs counterclockwise.
     for angle, half, length in ((-305, 4.6, 38), (-60, 3.8, 56)):
-        for border, color in ((1.2, BLUE), (0, WHITE)):
+        for border, color in ((1.2, WHITE), (0, BLACK)):
             w, tip, shoulder = half + border, 1.6 + border, length - 2 * half
             draw.polygon(turned(angle, [(-w, -10 - border), (w, -10 - border), (w, shoulder), (tip, length + border),
                                         (-tip, length + border), (-w, shoulder)]), fill=color)
