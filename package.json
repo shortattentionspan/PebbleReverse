@@ -1,35 +1,41 @@
 {
     "author": "Mark",
-    "dependencies": {},
+    "dependencies": {
+        "@rebble/clay": "^1.1.0"
+    },
     "keywords": [],
     "name": "reverse-modern",
     "pebble": {
         "capabilities": [
-            ""
+            "configurable"
         ],
         "displayName": "Reverse Modern Minimal",
         "enableMultiJS": true,
         "messageKeys": [
-            "dummy"
+            "BackgroundColor",
+            "NumeralsColor",
+            "MajorTicksColor",
+            "MinorTicksColor",
+            "BadgeColor",
+            "HourHandColor",
+            "MinuteHandColor",
+            "SecondHandColor",
+            "HandOutlineColor",
+            "DateWindowColor",
+            "DateTextColor",
+            "IconsColor",
+            "BluetoothLostColor",
+            "SecondHandAlways",
+            "SecondHandSeconds"
         ],
         "projectType": "native",
         "resources": {
             "media": [
                 {
-                    "file": "images/modern_background_new.png",
-                    "name": "IMAGE_BACKGROUND_BADGE",
-                    "type": "bitmap"
-                },
-                {
                     "file": "images/modern_logo.png",
                     "menuIcon": true,
                     "name": "IMAGE_MENU_ICON",
                     "targetPlatforms": null,
-                    "type": "bitmap"
-                },
-                {
-                    "file": "images/Black Date Window.png",
-                    "name": "IMAGE_DATE_WINDOW",
                     "type": "bitmap"
                 },
                 {
@@ -65,11 +71,6 @@
                 {
                     "file": "images/Icon Battery 80.png",
                     "name": "ICON_BATTERY_80",
-                    "type": "bitmap"
-                },
-                {
-                    "file": "images/modern minimal 3 background no badge.png",
-                    "name": "IMAGE_BACKGROUND_NOBADGE",
                     "type": "bitmap"
                 },
                 {
@@ -120,5 +121,5 @@
             "watchface": true
         }
     },
-    "version": "0.1.0"
+    "version": "1.0.0"
 }

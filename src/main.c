@@ -1,11 +1,36 @@
 #include "pebble.h"
+#include "dial.h"
+#include "theme.h"
+
+#define PERSIST_KEY_THEME 1
+#define PERSIST_KEY_SECOND_HAND_ALWAYS 2
+#define PERSIST_KEY_SECOND_HAND_SECONDS 3
+
+// Default colors, used until the user changes them on the phone. On black & white watches everything has to be GColorBlack or GColorWhite.
+static Theme theme;
+static void load_default_theme() {
+	theme = (Theme) {
+		.background = GColorWhite,
+		.numerals = GColorBlack,
+		.major_ticks = GColorBlack,
+		.minor_ticks = GColorBlack,
+		.badge = GColorBlack,
+		.hour_hand = GColorBlack,
+		.minute_hand = GColorBlack,
+		.second_hand = PBL_IF_COLOR_ELSE(GColorRed, GColorBlack),
+		.hand_outline = GColorWhite,
+		.date_window = GColorBlack,
+		.date_text = GColorWhite,
+		.icons = GColorBlack,
+		.bluetooth_lost = PBL_IF_COLOR_ELSE(GColorRed, GColorBlack),
+	};
+}
 
 // Layout. Pebble Time 2 (emery) is 200x228, all other supported watches are 144x168.
 // Images are picked per platform by the SDK ("~emery" files, see tools/make_emery_images.py).
 #ifdef PBL_PLATFORM_EMERY
-// The date window sits over the 9, inside the minute track. The 9 is taller than the window, so erase a bit above and below.
+// The date window takes the place of the 9, inside the minute track
 #define DATE_WINDOW_RIGHT_MARGIN 9
-#define DATE_WINDOW_ERASE_MARGIN 3
 #define BATTERY_FRAME GRect(71, 6, 58, 36)
 #define BLUETOOTH_FRAME GRect(82, 186, 36, 36)
 #define CENTER_DOT_RADIUS 3
@@ -14,7 +39,6 @@
 #define SECOND_HAND_WIDTH 3
 #else
 #define DATE_WINDOW_RIGHT_MARGIN 0
-#define DATE_WINDOW_ERASE_MARGIN 0
 #define BATTERY_FRAME GRect(53, 4, 41, 24)
 #define BLUETOOTH_FRAME GRect(60, 139, 24, 24)
 #define CENTER_DOT_RADIUS 2
@@ -26,33 +50,41 @@
 #define DATE_WINDOW_SIZE GSize(27, 21)
 #define DATE_FONT_SIZE 21
 #define DATE_DIGIT_HEIGHT 15
-// How long the second hand stays visible after a shake
-#define SECOND_HAND_TIMEOUT_MS 35000
+// How long the second hand stays visible after a shake, in seconds (must match src/pkjs/config.js)
+#define SECOND_HAND_SECONDS_DEFAULT 35
+#define SECOND_HAND_SECONDS_MAX 40
 
 // Window
 static Window *window;
 static Layer *window_layer;
 static GRect window_bounds;
 // Background
-static BitmapLayer *background_layer;
-static GBitmap *background_image;
+static Layer *dial_layer;
 // Time
 static struct tm *current_time;
 // Hands
 static Layer *hands_layer;
 static GPath *minute_hand;
 static GPath *hour_hand;
+// Half width, length from the center to the tip, and tail length. The end narrows over a stretch as long as the hand is wide
+// to a blunt tip 3 pixels wide (the outline covers the outermost pixels).
+#define TIP_HALF_WIDTH 2
+#define HAND_POINTS(half, length, tail) { 6, (GPoint[]) { \
+	{ -(half), tail }, { half, tail }, { half, -(length) + 2 * (half) }, \
+	{ TIP_HALF_WIDTH, -(length) }, { -TIP_HALF_WIDTH, -(length) }, { -(half), -(length) + 2 * (half) } } }
 #ifdef PBL_PLATFORM_EMERY
-const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -5, 16 }, { 5, 16 }, { 5, -94 }, { -5, -94 }, } };
-const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -7, 16 }, { 7, 16 }, { 7, -58 }, { -7, -58 }, } };
+const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(5, 94, 16);
+const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(6, 58, 16);
 #else
-const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -4, 12 }, { 4, 12 }, { 4, -69 }, { -4, -69 }, } };
-const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -5, 12 }, { 5, 12 }, { 5, -43 }, { -5, -43 }, } };
+const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(4, 69, 12);
+const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(5, 43, 12);
 #endif
 static bool second_hand_showing = false;
+// Second hand settings, changed on the phone. 0 seconds means a shake doesn't show it.
+static bool second_hand_always = false;
+static int second_hand_seconds = SECOND_HAND_SECONDS_DEFAULT;
 // Date Window
-static BitmapLayer *date_window_layer;
-static GBitmap *image_date_window;
+static GRect date_frame;
 // Date Text
 static TextLayer *date_layer;
 static char date_text[] = "13";
@@ -135,6 +167,18 @@ void draw_date() {
 	strftime(date_text, sizeof(date_text), "%d", current_time);
 	text_layer_set_text(date_layer, date_text);
 }
+// Draw the dial and the date window
+void draw_dial(Layer *layer, GContext *ctx) {
+	const bool show_date = !hide_date || status_showing;
+	dial_draw(ctx, layer_get_bounds(layer), &theme, badge, !show_date);
+	if (show_date) {
+		graphics_context_set_fill_color(ctx, theme.date_window);
+		graphics_fill_rect(ctx, date_frame, 0, GCornerNone);
+		graphics_context_set_stroke_color(ctx, theme.date_text);
+		graphics_context_set_stroke_width(ctx, 1);
+		graphics_draw_rect(ctx, grect_crop(date_frame, 1));
+	}
+}
 // Point at the given distance from the center, for a counterclockwise dial
 static GPoint second_hand_point(GPoint center, int seconds, int distance) {
 	const int32_t angle = -(TRIG_MAX_ANGLE * seconds / 60);
@@ -147,26 +191,27 @@ void draw_hands(Layer *layer, GContext *ctx){
   time_t now = time(NULL);
 	struct tm *t = localtime(&now);
 	// Hour hand
-	graphics_context_set_fill_color(ctx, GColorBlack);
-	graphics_context_set_stroke_color(ctx, GColorWhite);	
+	graphics_context_set_fill_color(ctx, theme.hour_hand);
+	graphics_context_set_stroke_color(ctx, theme.hand_outline);
 	gpath_rotate_to(hour_hand, /*TRIG_MAX_ANGLE*/ -( (((TRIG_MAX_ANGLE * t->tm_hour) / 12) + (((TRIG_MAX_ANGLE * t->tm_min) / 60) / 12)))); //Moves hour hand 1/60th between hour indicators.  Only updates per minute.
 	gpath_draw_filled(ctx, hour_hand);
 	gpath_draw_outline(ctx, hour_hand);
 	// Minute hand
 	gpath_rotate_to(minute_hand, /*TRIG_MAX_ANGLE*/ - (TRIG_MAX_ANGLE * t->tm_min / 60));
+	graphics_context_set_fill_color(ctx, theme.minute_hand);
 	gpath_draw_filled(ctx, minute_hand);
 	gpath_draw_outline(ctx, minute_hand);
 	const GPoint center = grect_center_point(&window_bounds);
 	// Second hand (red, or black on black & white watches)
 	if (second_hand_showing) {
-		graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorRed, GColorBlack));
+		graphics_context_set_stroke_color(ctx, theme.second_hand);
 		graphics_context_set_stroke_width(ctx, SECOND_HAND_WIDTH);
 		graphics_draw_line(ctx, second_hand_point(center, t->tm_sec, -SECOND_HAND_TAIL), second_hand_point(center, t->tm_sec, SECOND_HAND_LENGTH));
 	}
 	// Dot in the middle
-	graphics_context_set_fill_color(ctx, GColorWhite);
+	graphics_context_set_fill_color(ctx, theme.hand_outline);
 	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS);
-	graphics_context_set_fill_color(ctx, GColorBlack);
+	graphics_context_set_fill_color(ctx, theme.minute_hand);
 	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS - 1);	
 }
 // Hides status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Hides date/window if selected
@@ -175,7 +220,7 @@ void hide_status() {
 	draw_battery_icon();
 	draw_bt_icon();
 	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
-	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), hide_date);
+	layer_mark_dirty(dial_layer);
 }
 // Shows status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Shows date/window.
 void show_status() {
@@ -186,7 +231,7 @@ void show_status() {
 	draw_bt_icon();
 	// Show Date Window & Date
 	layer_set_hidden(text_layer_get_layer(date_layer), false);
-	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), false);
+	layer_mark_dirty(dial_layer);
 	// 4 Sec timer then call "hide_status". Cancels previous timer if another show_status is called within the 4000ms
 	app_timer_cancel(display_timer);
 	display_timer = app_timer_register(4000, hide_status, NULL);
@@ -226,37 +271,82 @@ void update_time(struct tm *t, TimeUnits units_changed) {
 	layer_mark_dirty(hands_layer);
 	draw_date();
 }
-// Hides the second hand and goes back to updating once a minute to save battery
-void hide_second_hand(void *data) {
-	second_hand_timer = NULL;
-	second_hand_showing = false;
-	tick_timer_service_subscribe(MINUTE_UNIT, update_time);
+// Shows or hides the second hand. The watch only updates every second while it is showing, to save battery.
+static void set_second_hand(bool show) {
+	second_hand_showing = show;
+	tick_timer_service_subscribe(show ? SECOND_UNIT : MINUTE_UNIT, update_time);
 	layer_mark_dirty(hands_layer);
 }
-// Shows the second hand, updating every second until the timer runs out. Shaking again restarts the timer.
-void show_second_hand() {
+static void cancel_second_hand_timer() {
 	if (second_hand_timer) app_timer_cancel(second_hand_timer);
-	second_hand_timer = app_timer_register(SECOND_HAND_TIMEOUT_MS, hide_second_hand, NULL);
-	if (second_hand_showing) return;
-	second_hand_showing = true;
-	tick_timer_service_subscribe(SECOND_UNIT, update_time);
-	layer_mark_dirty(hands_layer);
+	second_hand_timer = NULL;
+}
+static void second_hand_timeout(void *data) {
+	second_hand_timer = NULL;
+	set_second_hand(false);
+}
+// Shows the second hand for the time set by the user. Shaking again restarts the timer.
+static void show_second_hand_for_a_while() {
+	if (second_hand_always || second_hand_seconds == 0) return;
+	cancel_second_hand_timer();
+	second_hand_timer = app_timer_register(second_hand_seconds * 1000, second_hand_timeout, NULL);
+	if (!second_hand_showing) set_second_hand(true);
+}
+// Puts the second hand in its normal state, when no shake is active
+static void reset_second_hand() {
+	cancel_second_hand_timer();
+	set_second_hand(second_hand_always);
 }
 // Shake/Tap Handler. On shake/tap... show the status icons and the second hand
 void tap_handler(AccelAxisType axis, int32_t direction) {
 	show_status();
-	show_second_hand();
+	show_second_hand_for_a_while();
 }
-///
-// Deint item to free up memory when leaving watchface
-///
-void deinit() {
-	tick_timer_service_unsubscribe();
-	bluetooth_connection_service_unsubscribe();
-	battery_state_service_unsubscribe();
-	accel_tap_service_unsubscribe();
-  layer_remove_from_parent(bitmap_layer_get_layer(battery_layer));
-	bitmap_layer_destroy(battery_layer);
+// Loads a black on white status icon in the given color, on the theme's background
+static GBitmap *load_icon(GColor color, uint32_t resource_id) {
+	GBitmap *icon = gbitmap_create_with_resource(resource_id);
+#ifdef PBL_COLOR
+	int num_colors = 0;
+	switch (gbitmap_get_format(icon)) {
+		case GBitmapFormat1BitPalette: num_colors = 2; break;
+		case GBitmapFormat2BitPalette: num_colors = 4; break;
+		case GBitmapFormat4BitPalette: num_colors = 16; break;
+		default: break;
+	}
+	GColor *palette = gbitmap_get_palette(icon);
+	for (int i = 0; palette && i < num_colors; i++) {
+		// 0 is black (icon) and 3 is white (background). Greys in between smooth the edges.
+		const int white = palette[i].r, black = 3 - white;
+		palette[i].r = (color.r * black + theme.background.r * white + 1) / 3;
+		palette[i].g = (color.g * black + theme.background.g * white + 1) / 3;
+		palette[i].b = (color.b * black + theme.background.b * white + 1) / 3;
+	}
+#else
+	// Black & white icons have no palette, so flip every pixel to get white on black
+	if (gcolor_equal(color, GColorWhite)) {
+		uint8_t *data = gbitmap_get_data(icon);
+		const int size = gbitmap_get_bytes_per_row(icon) * gbitmap_get_bounds(icon).size.h;
+		for (int i = 0; i < size; i++) data[i] = ~data[i];
+	}
+#endif
+	return icon;
+}
+static void load_icons() {
+	icon_bt_connected = load_icon(theme.icons, RESOURCE_ID_BLUETOOTH_CONNECTED);
+	icon_bt_disconnected = load_icon(theme.bluetooth_lost, RESOURCE_ID_BLUETOOTH_DISCONNECTED);
+	icon_battery_charging = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_CHARGING);
+	icon_battery_100 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_100);
+	icon_battery_90 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_90);
+	icon_battery_80 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_80);
+	icon_battery_70 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_70);
+	icon_battery_60 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_60);
+	icon_battery_50 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_50);
+	icon_battery_40 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_40);
+	icon_battery_30 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_30);
+	icon_battery_20 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_20);
+	icon_battery_10 = load_icon(theme.icons, RESOURCE_ID_ICON_BATTERY_10);
+}
+static void unload_icons() {
 	gbitmap_destroy(icon_battery_charging);
 	gbitmap_destroy(icon_battery_100);
 	gbitmap_destroy(icon_battery_90);
@@ -268,13 +358,102 @@ void deinit() {
 	gbitmap_destroy(icon_battery_30);
 	gbitmap_destroy(icon_battery_20);
 	gbitmap_destroy(icon_battery_10);
-  layer_remove_from_parent(bitmap_layer_get_layer(bt_layer));
-	bitmap_layer_destroy(bt_layer);
 	gbitmap_destroy(icon_bt_connected);
 	gbitmap_destroy(icon_bt_disconnected);
-  layer_remove_from_parent(bitmap_layer_get_layer(date_window_layer));
-	bitmap_layer_destroy(date_window_layer);
-	gbitmap_destroy(image_date_window);
+}
+///
+/// Settings
+///
+// Reads the saved settings. Anything that isn't saved keeps its default.
+static void load_settings() {
+	load_default_theme();
+	if (persist_exists(PERSIST_KEY_THEME)) persist_read_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
+	if (persist_exists(PERSIST_KEY_SECOND_HAND_ALWAYS)) second_hand_always = persist_read_bool(PERSIST_KEY_SECOND_HAND_ALWAYS);
+	if (persist_exists(PERSIST_KEY_SECOND_HAND_SECONDS)) second_hand_seconds = persist_read_int(PERSIST_KEY_SECOND_HAND_SECONDS);
+}
+// Colors that are set on layers instead of being used while drawing
+static void apply_layer_colors() {
+	bitmap_layer_set_background_color(battery_layer, theme.background);
+	text_layer_set_text_color(date_layer, theme.date_text);
+}
+// Redraws everything in the current colors
+static void apply_theme() {
+	// The icons are recolored when they are loaded
+	unload_icons();
+	load_icons();
+	draw_battery_icon();
+	draw_bt_icon();
+	apply_layer_colors();
+	layer_mark_dirty(window_layer);
+}
+static GColor color_from_hex(int32_t hex) {
+#ifdef PBL_COLOR
+	return GColorFromHEX(hex);
+#else
+	// Black & white: pick whichever is closer in brightness
+	const int brightness = (((hex >> 16) & 0xFF) * 3 + ((hex >> 8) & 0xFF) * 6 + (hex & 0xFF)) / 10;
+	return brightness >= 128 ? GColorWhite : GColorBlack;
+#endif
+}
+static void receive_second_hand_settings(DictionaryIterator *iter) {
+	const Tuple *always = dict_find(iter, MESSAGE_KEY_SecondHandAlways);
+	const Tuple *seconds = dict_find(iter, MESSAGE_KEY_SecondHandSeconds);
+	if (always) {
+		second_hand_always = always->value->int32 != 0;
+		persist_write_bool(PERSIST_KEY_SECOND_HAND_ALWAYS, second_hand_always);
+	}
+	if (seconds) {
+		const int value = seconds->value->int32;
+		second_hand_seconds = value < 0 ? 0 : value > SECOND_HAND_SECONDS_MAX ? SECOND_HAND_SECONDS_MAX : value;
+		persist_write_int(PERSIST_KEY_SECOND_HAND_SECONDS, second_hand_seconds);
+	}
+	if (always || seconds) reset_second_hand();
+}
+// Settings received from the phone
+static void inbox_received(DictionaryIterator *iter, void *context) {
+	receive_second_hand_settings(iter);
+	const struct {
+		uint32_t key;
+		GColor *color;
+	} settings[] = {
+		{ MESSAGE_KEY_BackgroundColor, &theme.background },
+		{ MESSAGE_KEY_NumeralsColor, &theme.numerals },
+		{ MESSAGE_KEY_MajorTicksColor, &theme.major_ticks },
+		{ MESSAGE_KEY_MinorTicksColor, &theme.minor_ticks },
+		{ MESSAGE_KEY_BadgeColor, &theme.badge },
+		{ MESSAGE_KEY_HourHandColor, &theme.hour_hand },
+		{ MESSAGE_KEY_MinuteHandColor, &theme.minute_hand },
+		{ MESSAGE_KEY_SecondHandColor, &theme.second_hand },
+		{ MESSAGE_KEY_HandOutlineColor, &theme.hand_outline },
+		{ MESSAGE_KEY_DateWindowColor, &theme.date_window },
+		{ MESSAGE_KEY_DateTextColor, &theme.date_text },
+		{ MESSAGE_KEY_IconsColor, &theme.icons },
+		{ MESSAGE_KEY_BluetoothLostColor, &theme.bluetooth_lost },
+	};
+	bool changed = false;
+	for (int i = 0; i < (int)ARRAY_LENGTH(settings); i++) {
+		const Tuple *tuple = dict_find(iter, settings[i].key);
+		if (!tuple) continue;
+		*settings[i].color = color_from_hex(tuple->value->int32);
+		changed = true;
+	}
+	if (!changed) return;
+	persist_write_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
+	apply_theme();
+}
+///
+// Deint item to free up memory when leaving watchface
+///
+void deinit() {
+	tick_timer_service_unsubscribe();
+	bluetooth_connection_service_unsubscribe();
+	battery_state_service_unsubscribe();
+	accel_tap_service_unsubscribe();
+  layer_remove_from_parent(bitmap_layer_get_layer(battery_layer));
+	bitmap_layer_destroy(battery_layer);
+  layer_remove_from_parent(bitmap_layer_get_layer(bt_layer));
+	bitmap_layer_destroy(bt_layer);
+	unload_icons();
 	layer_remove_from_parent(text_layer_get_layer(date_layer));
   text_layer_destroy(date_layer);
 //  layer_remove_from_parent(text_layer_get_layer(week_layer));
@@ -284,9 +463,8 @@ void deinit() {
 	layer_destroy(hands_layer);
 	gpath_destroy(minute_hand);
 	gpath_destroy(hour_hand);
-	gbitmap_destroy(background_image);
-  layer_remove_from_parent(bitmap_layer_get_layer(background_layer));
-  bitmap_layer_destroy(background_layer);
+	layer_remove_from_parent(dial_layer);
+	layer_destroy(dial_layer);
   
   
 //	layer_destroy(window_layer);
@@ -304,36 +482,27 @@ void init() {
 	window_bounds = layer_get_bounds(window_layer);
 	const GPoint center = grect_center_point(&window_bounds);
 	
-	// Background image init and draw
-	if (badge) background_image = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BACKGROUND_BADGE);
-	else background_image = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BACKGROUND_NOBADGE);
-	background_layer = bitmap_layer_create(window_bounds);
-	bitmap_layer_set_alignment(background_layer, GAlignCenter);
-  	layer_add_child(window_layer, bitmap_layer_get_layer(background_layer));
-	bitmap_layer_set_bitmap(background_layer, background_image);
+	// Settings and icons
+	load_settings();
+	load_icons();
+	
+	// Dial init
+	dial_layer = layer_create(window_bounds);
+	layer_set_update_proc(dial_layer, draw_dial);
+	layer_add_child(window_layer, dial_layer);
 	
 	// Time at init
 	time_t now = time(NULL);
 	current_time = localtime(&now);
 	
-	// Date Window init, draw and hide
-	image_date_window = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_DATE_WINDOW);
-	// Vertically centered on the screen
+	// Date window, vertically centered on the screen (drawn by "draw_dial")
 	const GSize date_size = DATE_WINDOW_SIZE;
-	const GRect date_frame = GRect(window_bounds.size.w - date_size.w - DATE_WINDOW_RIGHT_MARGIN, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
-	// The white background erases whatever part of the 9 the window itself doesn't cover
-	date_window_layer = bitmap_layer_create(grect_inset(date_frame, GEdgeInsets(-DATE_WINDOW_ERASE_MARGIN, 0)));
-	bitmap_layer_set_background_color(date_window_layer, GColorWhite);
-	bitmap_layer_set_alignment(date_window_layer, GAlignCenter);
-	layer_add_child(window_layer, bitmap_layer_get_layer(date_window_layer));
-	bitmap_layer_set_bitmap(date_window_layer, image_date_window);
-	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), hide_date);
+	date_frame = GRect(window_bounds.size.w - date_size.w - DATE_WINDOW_RIGHT_MARGIN, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
 			
 	// Date text init, then call "draw_date"
 	// The text baseline sits DATE_FONT_SIZE below the top of the layer, so offset the layer to center the digits in the window
 	const int16_t date_baseline = date_frame.origin.y + (date_size.h + DATE_DIGIT_HEIGHT) / 2;
 	date_layer = text_layer_create(GRect(date_frame.origin.x, date_baseline - DATE_FONT_SIZE, date_size.w, DATE_FONT_SIZE * 3 / 2));
-	text_layer_set_text_color(date_layer, GColorWhite);
 	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
 	text_layer_set_background_color(date_layer, GColorClear);
 	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
@@ -342,28 +511,15 @@ void init() {
 	draw_date();
 	
 	// Bluetooth icon init, then call "draw_bt_icon" (doesn't call bt_connection_handler to avoid vibrate at init if bluetooth not connected)
-	icon_bt_connected = gbitmap_create_with_resource(RESOURCE_ID_BLUETOOTH_CONNECTED);
-	icon_bt_disconnected = gbitmap_create_with_resource(RESOURCE_ID_BLUETOOTH_DISCONNECTED);
 	bt_layer = bitmap_layer_create(BLUETOOTH_FRAME);
 	layer_add_child(window_layer, bitmap_layer_get_layer(bt_layer));
 	bt_status = bluetooth_connection_service_peek();
 	draw_bt_icon();
 	
 	// Pebble battery icon init, then call "battery_state_handler" with current battery state
-	icon_battery_charging = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_CHARGING);
-	icon_battery_100 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_100);
-	icon_battery_90 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_90);
-	icon_battery_80 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_80);
-	icon_battery_70 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_70);
-	icon_battery_60 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_60);
-	icon_battery_50 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_50);
-	icon_battery_40 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_40);
-	icon_battery_30 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_30);
-	icon_battery_20 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_20);
-	icon_battery_10 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_10);
 	battery_layer = bitmap_layer_create(BATTERY_FRAME);
-	bitmap_layer_set_background_color(battery_layer, GColorWhite);
 	layer_add_child(window_layer, bitmap_layer_get_layer(battery_layer));
+	apply_layer_colors();
 	battery_state_handler(battery_state_service_peek());
 	
 	// Show status screen on init (comment out to have battery and bluetooth status hidden at init)
@@ -386,10 +542,12 @@ void init() {
 ///
 int main(void) {
 	init();
-	tick_timer_service_subscribe(MINUTE_UNIT, update_time);
+	reset_second_hand(); // Also starts the time updates
 	bluetooth_connection_service_subscribe(bt_connection_handler);
 	battery_state_service_subscribe(battery_state_handler);
 	accel_tap_service_subscribe(tap_handler);
+	app_message_register_inbox_received(inbox_received);
+	app_message_open(256, APP_MESSAGE_OUTBOX_SIZE_MINIMUM);
 	app_event_loop();
 	deinit();
 }
