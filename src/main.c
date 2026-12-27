@@ -1,5 +1,25 @@
 #include "pebble.h"
 
+// Layout. Pebble Time 2 (emery) is 200x228, all other supported watches are 144x168.
+// Images are picked per platform by the SDK ("~emery" files, see tools/make_emery_images.py).
+#ifdef PBL_PLATFORM_EMERY
+#define DATE_WINDOW_SIZE GSize(38, 28)
+#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_28
+#define DATE_FONT_SIZE 28
+#define DATE_DIGIT_HEIGHT 20
+#define BATTERY_FRAME GRect(71, 6, 58, 36)
+#define BLUETOOTH_FRAME GRect(82, 186, 36, 36)
+#define CENTER_DOT_RADIUS 3
+#else
+#define DATE_WINDOW_SIZE GSize(27, 21)
+#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_21
+#define DATE_FONT_SIZE 21
+#define DATE_DIGIT_HEIGHT 15
+#define BATTERY_FRAME GRect(53, 4, 41, 24)
+#define BLUETOOTH_FRAME GRect(60, 139, 24, 24)
+#define CENTER_DOT_RADIUS 2
+#endif
+
 // Window
 static Window *window;
 static Layer *window_layer;
@@ -13,8 +33,13 @@ static struct tm *current_time;
 static Layer *hands_layer;
 static GPath *minute_hand;
 static GPath *hour_hand;
+#ifdef PBL_PLATFORM_EMERY
+const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -5, 16 }, { 5, 16 }, { 5, -94 }, { -5, -94 }, } };
+const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -7, 16 }, { 7, 16 }, { 7, -58 }, { -7, -58 }, } };
+#else
 const GPathInfo MINUTE_HAND_POINTS = { 4, (GPoint[] ) { { -4, 12 }, { 4, 12 }, { 4, -69 }, { -4, -69 }, } };
 const GPathInfo HOUR_HAND_POINTS = { 4, (GPoint[] ) { { -5, 12 }, { 5, 12 }, { 5, -43 }, { -5, -43 }, } };
+#endif
 // Date Window
 static BitmapLayer *date_window_layer;
 static GBitmap *image_date_window;
@@ -115,9 +140,9 @@ void draw_hands(Layer *layer, GContext *ctx){
 	// Dot in the middle
 	const GPoint center = grect_center_point(&window_bounds);
 	graphics_context_set_fill_color(ctx, GColorWhite);
-	graphics_fill_circle(ctx, center, 2);
+	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS);
 	graphics_context_set_fill_color(ctx, GColorBlack);
-	graphics_fill_circle(ctx, center, 1);	
+	graphics_fill_circle(ctx, center, CENTER_DOT_RADIUS - 1);	
 }
 // Hides status icons. Call draw of default battery/bluetooth icons (which will show or hide icon based on set logic). Hides date/window if selected
 void hide_status() {
@@ -251,17 +276,22 @@ void init() {
 	
 	// Date Window init, draw and hide
 	image_date_window = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_DATE_WINDOW);
-	date_window_layer = bitmap_layer_create(GRect(117,75,28,22));
+	// Flush with the right edge, vertically centered on the screen
+	const GSize date_size = DATE_WINDOW_SIZE;
+	const GRect date_frame = GRect(window_bounds.size.w - date_size.w, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
+	date_window_layer = bitmap_layer_create(date_frame);
 	layer_add_child(window_layer, bitmap_layer_get_layer(date_window_layer));
 	bitmap_layer_set_bitmap(date_window_layer, image_date_window);
 	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), hide_date);
 			
 	// Date text init, then call "draw_date"
-	date_layer = text_layer_create(GRect(119, 72, 25, 30));
+	// The text baseline sits DATE_FONT_SIZE below the top of the layer, so offset the layer to center the digits in the window
+	const int16_t date_baseline = date_frame.origin.y + (date_size.h + DATE_DIGIT_HEIGHT) / 2;
+	date_layer = text_layer_create(GRect(date_frame.origin.x, date_baseline - DATE_FONT_SIZE, date_size.w, DATE_FONT_SIZE * 3 / 2));
 	text_layer_set_text_color(date_layer, GColorWhite);
-	text_layer_set_text_alignment(date_layer, GTextAlignmentLeft);
+	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
 	text_layer_set_background_color(date_layer, GColorClear);
-	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
+	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(DATE_FONT_RESOURCE)));
 	layer_add_child(window_layer, text_layer_get_layer(date_layer));
 	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
 	draw_date();
@@ -269,7 +299,7 @@ void init() {
 	// Bluetooth icon init, then call "draw_bt_icon" (doesn't call bt_connection_handler to avoid vibrate at init if bluetooth not connected)
 	icon_bt_connected = gbitmap_create_with_resource(RESOURCE_ID_BLUETOOTH_CONNECTED);
 	icon_bt_disconnected = gbitmap_create_with_resource(RESOURCE_ID_BLUETOOTH_DISCONNECTED);
-	bt_layer = bitmap_layer_create(GRect(60,139,24,24));
+	bt_layer = bitmap_layer_create(BLUETOOTH_FRAME);
 	layer_add_child(window_layer, bitmap_layer_get_layer(bt_layer));
 	bt_status = bluetooth_connection_service_peek();
 	draw_bt_icon();
@@ -286,7 +316,7 @@ void init() {
 	icon_battery_30 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_30);
 	icon_battery_20 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_20);
 	icon_battery_10 = gbitmap_create_with_resource(RESOURCE_ID_ICON_BATTERY_10);
-	battery_layer = bitmap_layer_create(GRect(53,4,41,24));
+	battery_layer = bitmap_layer_create(BATTERY_FRAME);
 	bitmap_layer_set_background_color(battery_layer, GColorWhite);
 	layer_add_child(window_layer, bitmap_layer_get_layer(battery_layer));
 	battery_state_handler(battery_state_service_peek());
