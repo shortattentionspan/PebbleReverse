@@ -90,6 +90,18 @@
                 {
                     "file": "fonts/Roboto-Condensed.ttf",
                     "name": "FONT_ROBOTO_CONDENSED_21",
+                    "targetPlatforms": [
+                        "aplite",
+                        "basalt"
+                    ],
+                    "type": "font"
+                },
+                {
+                    "file": "fonts/Roboto-Condensed.ttf",
+                    "name": "FONT_ROBOTO_CONDENSED_28",
+                    "targetPlatforms": [
+                        "emery"
+                    ],
                     "type": "font"
                 },
                 {
@@ -112,7 +124,8 @@
         "sdkVersion": "3",
         "targetPlatforms": [
             "aplite",
-            "basalt"
+            "basalt",
+            "emery"
         ],
         "uuid": "dabc4bfc-306f-4fd2-a7c8-1a861843beba",
         "watchapp": {
