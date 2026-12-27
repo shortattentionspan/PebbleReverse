@@ -10,15 +10,18 @@ Pebble watchface with a mirrored, counterclockwise dial.
   gabbro (round, 260x260) may come later.
 - **The dial is drawn in C** (`src/dial.c`) from coordinates on the original 144x168
   design, scaled to the screen. Don't go back to dial bitmaps.
-- **All colors come from `theme`** (`src/theme.h`). The default is black on white.
+- **All colors come from `theme`** (`src/theme.h`). The default is black on white. Users
+  change them on the phone's settings page, built with Clay (`src/pkjs/`). To add a color:
+  add it at the end of `Theme`, to `load_default_theme()` and `inbox_received()` in
+  `src/main.c`, to `src/pkjs/config.js`, and to `messageKeys` in `package.json`.
 - **Date window:** 27x21 pixels on every watch, vertically centered. It replaces the 9.
 - **Second hand:** shown for 35 seconds after a shake; otherwise the face updates once a
   minute to save battery.
 
-## Roadmap
+## Ideas for later
 
-1. Dial drawn in C with a color theme.
-2. Once that has proven itself on the watch: a settings page in the phone app (colors etc.).
+- Complications (steps, weather, ...). Weather and calendar need code on the phone side.
+- A round dial for gabbro.
 
 ## Building
 

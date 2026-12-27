@@ -2,7 +2,9 @@
 #include "dial.h"
 #include "theme.h"
 
-// Colors. On black & white watches everything has to be GColorBlack or GColorWhite.
+#define PERSIST_KEY_THEME 1
+
+// Default colors, used until the user changes them on the phone. On black & white watches everything has to be GColorBlack or GColorWhite.
 static Theme theme;
 static void load_default_theme() {
 	theme = (Theme) {
@@ -277,47 +279,6 @@ void tap_handler(AccelAxisType axis, int32_t direction) {
 	show_status();
 	show_second_hand();
 }
-///
-// Deint item to free up memory when leaving watchface
-///
-void deinit() {
-	tick_timer_service_unsubscribe();
-	bluetooth_connection_service_unsubscribe();
-	battery_state_service_unsubscribe();
-	accel_tap_service_unsubscribe();
-  layer_remove_from_parent(bitmap_layer_get_layer(battery_layer));
-	bitmap_layer_destroy(battery_layer);
-	gbitmap_destroy(icon_battery_charging);
-	gbitmap_destroy(icon_battery_100);
-	gbitmap_destroy(icon_battery_90);
-	gbitmap_destroy(icon_battery_80);
-	gbitmap_destroy(icon_battery_70);
-	gbitmap_destroy(icon_battery_60);
-	gbitmap_destroy(icon_battery_50);
-	gbitmap_destroy(icon_battery_40);
-	gbitmap_destroy(icon_battery_30);
-	gbitmap_destroy(icon_battery_20);
-	gbitmap_destroy(icon_battery_10);
-  layer_remove_from_parent(bitmap_layer_get_layer(bt_layer));
-	bitmap_layer_destroy(bt_layer);
-	gbitmap_destroy(icon_bt_connected);
-	gbitmap_destroy(icon_bt_disconnected);
-	layer_remove_from_parent(text_layer_get_layer(date_layer));
-  text_layer_destroy(date_layer);
-//  layer_remove_from_parent(text_layer_get_layer(week_layer));
-//  text_layer_destroy(week_layer);
-  layer_remove_from_parent(hands_layer);
-
-	layer_destroy(hands_layer);
-	gpath_destroy(minute_hand);
-	gpath_destroy(hour_hand);
-	layer_remove_from_parent(dial_layer);
-	layer_destroy(dial_layer);
-  
-  
-//	layer_destroy(window_layer);
-  	window_destroy(window);
-}
 // Loads a black on white status icon in the theme's colors
 static GBitmap *load_icon(uint32_t resource_id) {
 	GBitmap *icon = gbitmap_create_with_resource(resource_id);
@@ -337,8 +298,136 @@ static GBitmap *load_icon(uint32_t resource_id) {
 		palette[i].g = (theme.icons.g * black + theme.background.g * white + 1) / 3;
 		palette[i].b = (theme.icons.b * black + theme.background.b * white + 1) / 3;
 	}
+#else
+	// Black & white icons have no palette, so flip every pixel to get white on black
+	if (gcolor_equal(theme.icons, GColorWhite)) {
+		uint8_t *data = gbitmap_get_data(icon);
+		const int size = gbitmap_get_bytes_per_row(icon) * gbitmap_get_bounds(icon).size.h;
+		for (int i = 0; i < size; i++) data[i] = ~data[i];
+	}
 #endif
 	return icon;
+}
+static void load_icons() {
+	icon_bt_connected = load_icon(RESOURCE_ID_BLUETOOTH_CONNECTED);
+	icon_bt_disconnected = load_icon(RESOURCE_ID_BLUETOOTH_DISCONNECTED);
+	icon_battery_charging = load_icon(RESOURCE_ID_ICON_BATTERY_CHARGING);
+	icon_battery_100 = load_icon(RESOURCE_ID_ICON_BATTERY_100);
+	icon_battery_90 = load_icon(RESOURCE_ID_ICON_BATTERY_90);
+	icon_battery_80 = load_icon(RESOURCE_ID_ICON_BATTERY_80);
+	icon_battery_70 = load_icon(RESOURCE_ID_ICON_BATTERY_70);
+	icon_battery_60 = load_icon(RESOURCE_ID_ICON_BATTERY_60);
+	icon_battery_50 = load_icon(RESOURCE_ID_ICON_BATTERY_50);
+	icon_battery_40 = load_icon(RESOURCE_ID_ICON_BATTERY_40);
+	icon_battery_30 = load_icon(RESOURCE_ID_ICON_BATTERY_30);
+	icon_battery_20 = load_icon(RESOURCE_ID_ICON_BATTERY_20);
+	icon_battery_10 = load_icon(RESOURCE_ID_ICON_BATTERY_10);
+}
+static void unload_icons() {
+	gbitmap_destroy(icon_battery_charging);
+	gbitmap_destroy(icon_battery_100);
+	gbitmap_destroy(icon_battery_90);
+	gbitmap_destroy(icon_battery_80);
+	gbitmap_destroy(icon_battery_70);
+	gbitmap_destroy(icon_battery_60);
+	gbitmap_destroy(icon_battery_50);
+	gbitmap_destroy(icon_battery_40);
+	gbitmap_destroy(icon_battery_30);
+	gbitmap_destroy(icon_battery_20);
+	gbitmap_destroy(icon_battery_10);
+	gbitmap_destroy(icon_bt_connected);
+	gbitmap_destroy(icon_bt_disconnected);
+}
+///
+/// Settings
+///
+// Reads the saved colors. Anything that isn't saved keeps its default.
+static void load_theme() {
+	load_default_theme();
+	if (persist_exists(PERSIST_KEY_THEME)) persist_read_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
+}
+// Colors that are set on layers instead of being used while drawing
+static void apply_layer_colors() {
+	bitmap_layer_set_background_color(battery_layer, theme.background);
+	text_layer_set_text_color(date_layer, theme.date_text);
+}
+// Redraws everything in the current colors
+static void apply_theme() {
+	// The icons are recolored when they are loaded
+	unload_icons();
+	load_icons();
+	draw_battery_icon();
+	draw_bt_icon();
+	apply_layer_colors();
+	layer_mark_dirty(window_layer);
+}
+static GColor color_from_hex(int32_t hex) {
+#ifdef PBL_COLOR
+	return GColorFromHEX(hex);
+#else
+	// Black & white: pick whichever is closer in brightness
+	const int brightness = (((hex >> 16) & 0xFF) * 3 + ((hex >> 8) & 0xFF) * 6 + (hex & 0xFF)) / 10;
+	return brightness >= 128 ? GColorWhite : GColorBlack;
+#endif
+}
+// Settings received from the phone
+static void inbox_received(DictionaryIterator *iter, void *context) {
+	const struct {
+		uint32_t key;
+		GColor *color;
+	} settings[] = {
+		{ MESSAGE_KEY_BackgroundColor, &theme.background },
+		{ MESSAGE_KEY_NumeralsColor, &theme.numerals },
+		{ MESSAGE_KEY_MajorTicksColor, &theme.major_ticks },
+		{ MESSAGE_KEY_MinorTicksColor, &theme.minor_ticks },
+		{ MESSAGE_KEY_BadgeColor, &theme.badge },
+		{ MESSAGE_KEY_HourHandColor, &theme.hour_hand },
+		{ MESSAGE_KEY_MinuteHandColor, &theme.minute_hand },
+		{ MESSAGE_KEY_SecondHandColor, &theme.second_hand },
+		{ MESSAGE_KEY_HandOutlineColor, &theme.hand_outline },
+		{ MESSAGE_KEY_DateWindowColor, &theme.date_window },
+		{ MESSAGE_KEY_DateTextColor, &theme.date_text },
+		{ MESSAGE_KEY_IconsColor, &theme.icons },
+	};
+	bool changed = false;
+	for (int i = 0; i < (int)ARRAY_LENGTH(settings); i++) {
+		const Tuple *tuple = dict_find(iter, settings[i].key);
+		if (!tuple) continue;
+		*settings[i].color = color_from_hex(tuple->value->int32);
+		changed = true;
+	}
+	if (!changed) return;
+	persist_write_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
+	apply_theme();
+}
+///
+// Deint item to free up memory when leaving watchface
+///
+void deinit() {
+	tick_timer_service_unsubscribe();
+	bluetooth_connection_service_unsubscribe();
+	battery_state_service_unsubscribe();
+	accel_tap_service_unsubscribe();
+  layer_remove_from_parent(bitmap_layer_get_layer(battery_layer));
+	bitmap_layer_destroy(battery_layer);
+  layer_remove_from_parent(bitmap_layer_get_layer(bt_layer));
+	bitmap_layer_destroy(bt_layer);
+	unload_icons();
+	layer_remove_from_parent(text_layer_get_layer(date_layer));
+  text_layer_destroy(date_layer);
+//  layer_remove_from_parent(text_layer_get_layer(week_layer));
+//  text_layer_destroy(week_layer);
+  layer_remove_from_parent(hands_layer);
+
+	layer_destroy(hands_layer);
+	gpath_destroy(minute_hand);
+	gpath_destroy(hour_hand);
+	layer_remove_from_parent(dial_layer);
+	layer_destroy(dial_layer);
+  
+  
+//	layer_destroy(window_layer);
+  	window_destroy(window);
 }
 ///
 /// Initial watchface call
@@ -352,8 +441,11 @@ void init() {
 	window_bounds = layer_get_bounds(window_layer);
 	const GPoint center = grect_center_point(&window_bounds);
 	
+	// Colors and icons
+	load_theme();
+	load_icons();
+	
 	// Dial init
-	load_default_theme();
 	dial_layer = layer_create(window_bounds);
 	layer_set_update_proc(dial_layer, draw_dial);
 	layer_add_child(window_layer, dial_layer);
@@ -370,7 +462,6 @@ void init() {
 	// The text baseline sits DATE_FONT_SIZE below the top of the layer, so offset the layer to center the digits in the window
 	const int16_t date_baseline = date_frame.origin.y + (date_size.h + DATE_DIGIT_HEIGHT) / 2;
 	date_layer = text_layer_create(GRect(date_frame.origin.x, date_baseline - DATE_FONT_SIZE, date_size.w, DATE_FONT_SIZE * 3 / 2));
-	text_layer_set_text_color(date_layer, theme.date_text);
 	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
 	text_layer_set_background_color(date_layer, GColorClear);
 	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
@@ -379,28 +470,15 @@ void init() {
 	draw_date();
 	
 	// Bluetooth icon init, then call "draw_bt_icon" (doesn't call bt_connection_handler to avoid vibrate at init if bluetooth not connected)
-	icon_bt_connected = load_icon(RESOURCE_ID_BLUETOOTH_CONNECTED);
-	icon_bt_disconnected = load_icon(RESOURCE_ID_BLUETOOTH_DISCONNECTED);
 	bt_layer = bitmap_layer_create(BLUETOOTH_FRAME);
 	layer_add_child(window_layer, bitmap_layer_get_layer(bt_layer));
 	bt_status = bluetooth_connection_service_peek();
 	draw_bt_icon();
 	
 	// Pebble battery icon init, then call "battery_state_handler" with current battery state
-	icon_battery_charging = load_icon(RESOURCE_ID_ICON_BATTERY_CHARGING);
-	icon_battery_100 = load_icon(RESOURCE_ID_ICON_BATTERY_100);
-	icon_battery_90 = load_icon(RESOURCE_ID_ICON_BATTERY_90);
-	icon_battery_80 = load_icon(RESOURCE_ID_ICON_BATTERY_80);
-	icon_battery_70 = load_icon(RESOURCE_ID_ICON_BATTERY_70);
-	icon_battery_60 = load_icon(RESOURCE_ID_ICON_BATTERY_60);
-	icon_battery_50 = load_icon(RESOURCE_ID_ICON_BATTERY_50);
-	icon_battery_40 = load_icon(RESOURCE_ID_ICON_BATTERY_40);
-	icon_battery_30 = load_icon(RESOURCE_ID_ICON_BATTERY_30);
-	icon_battery_20 = load_icon(RESOURCE_ID_ICON_BATTERY_20);
-	icon_battery_10 = load_icon(RESOURCE_ID_ICON_BATTERY_10);
 	battery_layer = bitmap_layer_create(BATTERY_FRAME);
-	bitmap_layer_set_background_color(battery_layer, theme.background);
 	layer_add_child(window_layer, bitmap_layer_get_layer(battery_layer));
+	apply_layer_colors();
 	battery_state_handler(battery_state_service_peek());
 	
 	// Show status screen on init (comment out to have battery and bluetooth status hidden at init)
@@ -427,6 +505,8 @@ int main(void) {
 	bluetooth_connection_service_subscribe(bt_connection_handler);
 	battery_state_service_subscribe(battery_state_handler);
 	accel_tap_service_subscribe(tap_handler);
+	app_message_register_inbox_received(inbox_received);
+	app_message_open(256, APP_MESSAGE_OUTBOX_SIZE_MINIMUM);
 	app_event_loop();
 	deinit();
 }

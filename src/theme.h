@@ -1,7 +1,9 @@
 #pragma once
 #include <pebble.h>
 
-// Every color used by the watchface. The default is set in main.c.
+// Every color used by the watchface. The defaults are set in main.c, and the
+// user can change them on the settings page (src/pkjs/config.js).
+// This is saved on the watch as is, so only add new colors at the end.
 typedef struct {
 	GColor background;
 	GColor numerals;

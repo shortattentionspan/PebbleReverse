@@ -1,16 +1,29 @@
 {
     "author": "Mark",
-    "dependencies": {},
+    "dependencies": {
+        "@rebble/clay": "^1.1.0"
+    },
     "keywords": [],
     "name": "reverse-modern",
     "pebble": {
         "capabilities": [
-            ""
+            "configurable"
         ],
         "displayName": "Reverse Modern Minimal",
         "enableMultiJS": true,
         "messageKeys": [
-            "dummy"
+            "BackgroundColor",
+            "NumeralsColor",
+            "MajorTicksColor",
+            "MinorTicksColor",
+            "BadgeColor",
+            "HourHandColor",
+            "MinuteHandColor",
+            "SecondHandColor",
+            "HandOutlineColor",
+            "DateWindowColor",
+            "DateTextColor",
+            "IconsColor"
         ],
         "projectType": "native",
         "resources": {
