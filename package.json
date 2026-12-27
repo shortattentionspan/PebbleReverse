@@ -24,7 +24,9 @@
             "DateWindowColor",
             "DateTextColor",
             "IconsColor",
-            "BluetoothLostColor"
+            "BluetoothLostColor",
+            "SecondHandAlways",
+            "SecondHandSeconds"
         ],
         "projectType": "native",
         "resources": {

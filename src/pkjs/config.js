@@ -1,4 +1,4 @@
-// The settings page. Defaults must match load_default_theme() in main.c.
+// The settings page. Defaults must match the ones in main.c.
 function color(messageKey, label, defaultValue) {
   return {
     type: 'color',
@@ -34,6 +34,25 @@ module.exports = [
     color('MinuteHandColor', 'Minute hand', BLACK),
     color('SecondHandColor', 'Second hand', RED),
     color('HandOutlineColor', 'Hand outline', WHITE)
+  ]),
+  section('Second hand', [
+    {
+      type: 'toggle',
+      messageKey: 'SecondHandAlways',
+      label: 'Always on',
+      description: 'Uses more battery, because the watch updates every second.',
+      defaultValue: false
+    },
+    {
+      type: 'slider',
+      messageKey: 'SecondHandSeconds',
+      label: 'Seconds shown after a shake',
+      description: 'Set to 0 to not show it. Has no effect when always on.',
+      defaultValue: 35,
+      min: 0,
+      max: 40,
+      step: 1
+    }
   ]),
   section('Date and status', [
     color('DateWindowColor', 'Date window', BLACK),

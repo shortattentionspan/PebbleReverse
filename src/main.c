@@ -3,6 +3,8 @@
 #include "theme.h"
 
 #define PERSIST_KEY_THEME 1
+#define PERSIST_KEY_SECOND_HAND_ALWAYS 2
+#define PERSIST_KEY_SECOND_HAND_SECONDS 3
 
 // Default colors, used until the user changes them on the phone. On black & white watches everything has to be GColorBlack or GColorWhite.
 static Theme theme;
@@ -48,8 +50,9 @@ static void load_default_theme() {
 #define DATE_WINDOW_SIZE GSize(27, 21)
 #define DATE_FONT_SIZE 21
 #define DATE_DIGIT_HEIGHT 15
-// How long the second hand stays visible after a shake
-#define SECOND_HAND_TIMEOUT_MS 35000
+// How long the second hand stays visible after a shake, in seconds (must match src/pkjs/config.js)
+#define SECOND_HAND_SECONDS_DEFAULT 35
+#define SECOND_HAND_SECONDS_MAX 40
 
 // Window
 static Window *window;
@@ -77,6 +80,9 @@ const GPathInfo MINUTE_HAND_POINTS = HAND_POINTS(4, 69, 12);
 const GPathInfo HOUR_HAND_POINTS = HAND_POINTS(5, 43, 12);
 #endif
 static bool second_hand_showing = false;
+// Second hand settings, changed on the phone. 0 seconds means a shake doesn't show it.
+static bool second_hand_always = false;
+static int second_hand_seconds = SECOND_HAND_SECONDS_DEFAULT;
 // Date Window
 static GRect date_frame;
 // Date Text
@@ -265,26 +271,36 @@ void update_time(struct tm *t, TimeUnits units_changed) {
 	layer_mark_dirty(hands_layer);
 	draw_date();
 }
-// Hides the second hand and goes back to updating once a minute to save battery
-void hide_second_hand(void *data) {
-	second_hand_timer = NULL;
-	second_hand_showing = false;
-	tick_timer_service_subscribe(MINUTE_UNIT, update_time);
+// Shows or hides the second hand. The watch only updates every second while it is showing, to save battery.
+static void set_second_hand(bool show) {
+	second_hand_showing = show;
+	tick_timer_service_subscribe(show ? SECOND_UNIT : MINUTE_UNIT, update_time);
 	layer_mark_dirty(hands_layer);
 }
-// Shows the second hand, updating every second until the timer runs out. Shaking again restarts the timer.
-void show_second_hand() {
+static void cancel_second_hand_timer() {
 	if (second_hand_timer) app_timer_cancel(second_hand_timer);
-	second_hand_timer = app_timer_register(SECOND_HAND_TIMEOUT_MS, hide_second_hand, NULL);
-	if (second_hand_showing) return;
-	second_hand_showing = true;
-	tick_timer_service_subscribe(SECOND_UNIT, update_time);
-	layer_mark_dirty(hands_layer);
+	second_hand_timer = NULL;
+}
+static void second_hand_timeout(void *data) {
+	second_hand_timer = NULL;
+	set_second_hand(false);
+}
+// Shows the second hand for the time set by the user. Shaking again restarts the timer.
+static void show_second_hand_for_a_while() {
+	if (second_hand_always || second_hand_seconds == 0) return;
+	cancel_second_hand_timer();
+	second_hand_timer = app_timer_register(second_hand_seconds * 1000, second_hand_timeout, NULL);
+	if (!second_hand_showing) set_second_hand(true);
+}
+// Puts the second hand in its normal state, when no shake is active
+static void reset_second_hand() {
+	cancel_second_hand_timer();
+	set_second_hand(second_hand_always);
 }
 // Shake/Tap Handler. On shake/tap... show the status icons and the second hand
 void tap_handler(AccelAxisType axis, int32_t direction) {
 	show_status();
-	show_second_hand();
+	show_second_hand_for_a_while();
 }
 // Loads a black on white status icon in the given color, on the theme's background
 static GBitmap *load_icon(GColor color, uint32_t resource_id) {
@@ -348,10 +364,12 @@ static void unload_icons() {
 ///
 /// Settings
 ///
-// Reads the saved colors. Anything that isn't saved keeps its default.
-static void load_theme() {
+// Reads the saved settings. Anything that isn't saved keeps its default.
+static void load_settings() {
 	load_default_theme();
 	if (persist_exists(PERSIST_KEY_THEME)) persist_read_data(PERSIST_KEY_THEME, &theme, sizeof(theme));
+	if (persist_exists(PERSIST_KEY_SECOND_HAND_ALWAYS)) second_hand_always = persist_read_bool(PERSIST_KEY_SECOND_HAND_ALWAYS);
+	if (persist_exists(PERSIST_KEY_SECOND_HAND_SECONDS)) second_hand_seconds = persist_read_int(PERSIST_KEY_SECOND_HAND_SECONDS);
 }
 // Colors that are set on layers instead of being used while drawing
 static void apply_layer_colors() {
@@ -377,8 +395,23 @@ static GColor color_from_hex(int32_t hex) {
 	return brightness >= 128 ? GColorWhite : GColorBlack;
 #endif
 }
+static void receive_second_hand_settings(DictionaryIterator *iter) {
+	const Tuple *always = dict_find(iter, MESSAGE_KEY_SecondHandAlways);
+	const Tuple *seconds = dict_find(iter, MESSAGE_KEY_SecondHandSeconds);
+	if (always) {
+		second_hand_always = always->value->int32 != 0;
+		persist_write_bool(PERSIST_KEY_SECOND_HAND_ALWAYS, second_hand_always);
+	}
+	if (seconds) {
+		const int value = seconds->value->int32;
+		second_hand_seconds = value < 0 ? 0 : value > SECOND_HAND_SECONDS_MAX ? SECOND_HAND_SECONDS_MAX : value;
+		persist_write_int(PERSIST_KEY_SECOND_HAND_SECONDS, second_hand_seconds);
+	}
+	if (always || seconds) reset_second_hand();
+}
 // Settings received from the phone
 static void inbox_received(DictionaryIterator *iter, void *context) {
+	receive_second_hand_settings(iter);
 	const struct {
 		uint32_t key;
 		GColor *color;
@@ -449,8 +482,8 @@ void init() {
 	window_bounds = layer_get_bounds(window_layer);
 	const GPoint center = grect_center_point(&window_bounds);
 	
-	// Colors and icons
-	load_theme();
+	// Settings and icons
+	load_settings();
 	load_icons();
 	
 	// Dial init
@@ -509,7 +542,7 @@ void init() {
 ///
 int main(void) {
 	init();
-	tick_timer_service_subscribe(MINUTE_UNIT, update_time);
+	reset_second_hand(); // Also starts the time updates
 	bluetooth_connection_service_subscribe(bt_connection_handler);
 	battery_state_service_subscribe(battery_state_handler);
 	accel_tap_service_subscribe(tap_handler);

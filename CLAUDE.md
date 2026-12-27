@@ -15,8 +15,8 @@ Pebble watchface with a mirrored, counterclockwise dial.
   add it at the end of `Theme`, to `load_default_theme()` and `inbox_received()` in
   `src/main.c`, to `src/pkjs/config.js`, and to `messageKeys` in `package.json`.
 - **Date window:** 27x21 pixels on every watch, vertically centered. It replaces the 9.
-- **Second hand:** shown for 35 seconds after a shake; otherwise the face updates once a
-  minute to save battery.
+- **Second hand:** shown for 35 seconds after a shake by default. Users can set 0-40 seconds
+  or always on. The face only updates every second while it is showing, to save battery.
 
 ## Ideas for later
 
