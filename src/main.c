@@ -3,10 +3,9 @@
 // Layout. Pebble Time 2 (emery) is 200x228, all other supported watches are 144x168.
 // Images are picked per platform by the SDK ("~emery" files, see tools/make_emery_images.py).
 #ifdef PBL_PLATFORM_EMERY
-#define DATE_WINDOW_SIZE GSize(38, 28)
-#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_28
-#define DATE_FONT_SIZE 28
-#define DATE_DIGIT_HEIGHT 20
+// The date window sits over the 9, inside the minute track. The 9 is taller than the window, so erase a bit above and below.
+#define DATE_WINDOW_RIGHT_MARGIN 9
+#define DATE_WINDOW_ERASE_MARGIN 3
 #define BATTERY_FRAME GRect(71, 6, 58, 36)
 #define BLUETOOTH_FRAME GRect(82, 186, 36, 36)
 #define CENTER_DOT_RADIUS 3
@@ -14,10 +13,8 @@
 #define SECOND_HAND_TAIL 22
 #define SECOND_HAND_WIDTH 3
 #else
-#define DATE_WINDOW_SIZE GSize(27, 21)
-#define DATE_FONT_RESOURCE RESOURCE_ID_FONT_ROBOTO_CONDENSED_21
-#define DATE_FONT_SIZE 21
-#define DATE_DIGIT_HEIGHT 15
+#define DATE_WINDOW_RIGHT_MARGIN 0
+#define DATE_WINDOW_ERASE_MARGIN 0
 #define BATTERY_FRAME GRect(53, 4, 41, 24)
 #define BLUETOOTH_FRAME GRect(60, 139, 24, 24)
 #define CENTER_DOT_RADIUS 2
@@ -25,6 +22,10 @@
 #define SECOND_HAND_TAIL 16
 #define SECOND_HAND_WIDTH 1
 #endif
+// Date window, the same size in pixels on every watch
+#define DATE_WINDOW_SIZE GSize(27, 21)
+#define DATE_FONT_SIZE 21
+#define DATE_DIGIT_HEIGHT 15
 // How long the second hand stays visible after a shake
 #define SECOND_HAND_TIMEOUT_MS 35000
 
@@ -317,10 +318,13 @@ void init() {
 	
 	// Date Window init, draw and hide
 	image_date_window = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_DATE_WINDOW);
-	// Flush with the right edge, vertically centered on the screen
+	// Vertically centered on the screen
 	const GSize date_size = DATE_WINDOW_SIZE;
-	const GRect date_frame = GRect(window_bounds.size.w - date_size.w, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
-	date_window_layer = bitmap_layer_create(date_frame);
+	const GRect date_frame = GRect(window_bounds.size.w - date_size.w - DATE_WINDOW_RIGHT_MARGIN, (window_bounds.size.h - date_size.h) / 2, date_size.w, date_size.h);
+	// The white background erases whatever part of the 9 the window itself doesn't cover
+	date_window_layer = bitmap_layer_create(grect_inset(date_frame, GEdgeInsets(-DATE_WINDOW_ERASE_MARGIN, 0)));
+	bitmap_layer_set_background_color(date_window_layer, GColorWhite);
+	bitmap_layer_set_alignment(date_window_layer, GAlignCenter);
 	layer_add_child(window_layer, bitmap_layer_get_layer(date_window_layer));
 	bitmap_layer_set_bitmap(date_window_layer, image_date_window);
 	layer_set_hidden(bitmap_layer_get_layer(date_window_layer), hide_date);
@@ -332,7 +336,7 @@ void init() {
 	text_layer_set_text_color(date_layer, GColorWhite);
 	text_layer_set_text_alignment(date_layer, GTextAlignmentCenter);
 	text_layer_set_background_color(date_layer, GColorClear);
-	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(DATE_FONT_RESOURCE)));
+	text_layer_set_font(date_layer, fonts_load_custom_font(resource_get_handle(RESOURCE_ID_FONT_ROBOTO_CONDENSED_21)));
 	layer_add_child(window_layer, text_layer_get_layer(date_layer));
 	layer_set_hidden(text_layer_get_layer(date_layer), hide_date);
 	draw_date();

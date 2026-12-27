@@ -90,18 +90,6 @@
                 {
                     "file": "fonts/Roboto-Condensed.ttf",
                     "name": "FONT_ROBOTO_CONDENSED_21",
-                    "targetPlatforms": [
-                        "aplite",
-                        "basalt"
-                    ],
-                    "type": "font"
-                },
-                {
-                    "file": "fonts/Roboto-Condensed.ttf",
-                    "name": "FONT_ROBOTO_CONDENSED_28",
-                    "targetPlatforms": [
-                        "emery"
-                    ],
                     "type": "font"
                 },
                 {
